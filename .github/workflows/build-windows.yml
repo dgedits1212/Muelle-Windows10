@@ -1,0 +1,35 @@
+name: Build Muelle for Windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build Muelle
+        run: cargo build --release -p muelle --target x86_64-pc-windows-msvc
+
+      - name: Upload executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: muelle-windows-x64
+          path: target/x86_64-pc-windows-msvc/release/muelle.exe
+          if-no-files-found: error
+          retention-days: 7
