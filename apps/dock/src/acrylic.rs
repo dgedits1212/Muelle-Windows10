@@ -89,6 +89,21 @@ pub fn wanted() -> bool {
     choice() != Choice::Off && muelle_shell::system::acrylic_enabled()
 }
 
+/// One line in the log that says why the dock is, or is not, glass: this is
+/// the first thing to read when Windows 10 draws it solid.
+pub fn report(window: bool) {
+    muelle_shell::log::line(&format!(
+        "vidrio de Windows 10: compatible={} transparencia_y_ahorro_ok={} modo={} ventana={window}",
+        muelle_shell::system::acrylic_supported(),
+        muelle_shell::system::acrylic_enabled(),
+        match choice() {
+            Choice::Acrylic => "acrilico",
+            Choice::Blur => "desenfoque",
+            Choice::Off => "apagado",
+        },
+    ));
+}
+
 /// The window that blurs what is behind the dock.
 pub struct Glass {
     hwnd: HWND,
@@ -104,6 +119,7 @@ impl Glass {
     #[must_use]
     pub fn create() -> Option<Self> {
         if choice() == Choice::Off || !muelle_shell::system::acrylic_supported() {
+            report(false);
             return None;
         }
         // SAFETY: Registers a class and creates a window of this process; the
@@ -136,7 +152,13 @@ impl Glass {
                 Some(instance.into()),
                 None,
             )
+            .map_err(|error| {
+                muelle_shell::log::line(&format!(
+                    "vidrio de Windows 10: crear la ventana: {error}"
+                ));
+            })
             .ok()?;
+            report(true);
             Some(Self {
                 hwnd,
                 accent: Cell::new(None),
@@ -170,7 +192,12 @@ impl Glass {
         if self.accent.get() == Some((state, color)) {
             return;
         }
-        if set_accent(self.hwnd, state, color) {
+        let applied = set_accent(self.hwnd, state, color);
+        muelle_shell::log::line(&format!(
+            "vidrio de Windows 10: acento {state} con color {color:08X}: {}",
+            if applied { "aplicado" } else { "fallo" }
+        ));
+        if applied {
             self.accent.set(Some((state, color)));
         }
     }
@@ -185,7 +212,7 @@ impl Glass {
         };
         // SAFETY: Both windows are ours and alive; this only moves them.
         unsafe {
-            let _ = SetWindowPos(
+            if let Err(error) = SetWindowPos(
                 self.hwnd,
                 Some(above),
                 zone.left,
@@ -193,7 +220,11 @@ impl Glass {
                 zone.right - zone.left,
                 zone.bottom - zone.top,
                 SWP_NOACTIVATE | show,
-            );
+            ) {
+                muelle_shell::log::line(&format!(
+                    "vidrio de Windows 10: colocar la ventana: {error}"
+                ));
+            }
         }
         self.region.set(None);
     }
