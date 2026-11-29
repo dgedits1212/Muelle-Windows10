@@ -541,6 +541,9 @@ struct StageKey {
     /// backdrop brush made while Windows had transparency off stays black
     /// after it comes back, so its `glass` rebuilds the dock both ways.
     look: crate::appearance::Look,
+    /// Windows 10: the dock is glass through the window under it. Changing it
+    /// rebuilds the dock, as `look.glass` does.
+    acrylic: bool,
     bin_full: bool,
     auto_hide: bool,
     smart_hide: bool,
@@ -663,6 +666,8 @@ struct ReorderMotion {
 pub(crate) struct App {
     visual: HWND,
     input: HWND,
+    /// Windows 10's blur under the dock (see `acrylic`).
+    glass: Option<crate::acrylic::Glass>,
     gfx: Gfx,
     target: DesktopWindowTarget,
     appbar: Option<AppBar>,

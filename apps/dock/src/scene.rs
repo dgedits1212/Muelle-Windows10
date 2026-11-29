@@ -37,6 +37,9 @@ pub struct Theme {
     pub light: bool,
     /// Blur what is behind the dock; without it the tint is drawn opaque.
     glass: bool,
+    /// The blur is a host backdrop brush in the dock's own tree. Windows 10
+    /// has none: its blur is a window under this one (see `acrylic`).
+    backdrop: bool,
     tint: Color,
     /// A neutral, static optical coating; no capture, shader or animation loop.
     lens: bool,
@@ -106,6 +109,7 @@ impl Theme {
         Self {
             light,
             glass,
+            backdrop: glass,
             tint,
             lens: material == Material::LiquidGlass && glass,
             panel_tint,
@@ -126,6 +130,19 @@ impl Theme {
             } else {
                 rgba(255, 255, 255, 215)
             },
+        }
+    }
+
+    /// The dock on Windows 10: translucent like any glass, but the blur comes
+    /// from the acrylic window under the dock, so the tree has no backdrop
+    /// brush of its own (it would draw black).
+    pub(crate) fn over_acrylic(look: Look) -> Self {
+        Self {
+            backdrop: false,
+            ..Self::new(Look {
+                glass: true,
+                ..look
+            })
         }
     }
 
@@ -161,7 +178,7 @@ impl Theme {
         // Leave room for GlassSurface's sheen too, so building it never grows
         // the buffer after adding the optional coating.
         let mut fills = Vec::with_capacity(4);
-        if self.glass {
+        if self.backdrop {
             fills.push(c.CreateHostBackdropBrush()?.cast()?);
         }
         fills.push(c.CreateColorBrushWithColor(self.tint)?.cast()?);
@@ -696,6 +713,9 @@ pub struct Scene {
     indicator_size: f32,
     indicator_y: f32,
     frames: [Visual; 3],
+    /// Where the dock's plate is drawn now, `[x, y, width, height]` in window
+    /// coordinates and slide included, for the glass window under the dock.
+    plate: Cell<[f32; 4]>,
     outline: CompositionRoundedRectangleGeometry,
     rim_geometry: CompositionRoundedRectangleGeometry,
     content: ContainerVisual,
@@ -735,6 +755,11 @@ impl Scene {
             size.X
         };
         Some(along - length / 2.0)
+    }
+
+    /// The plate as last drawn (see the field), and its corner radius.
+    pub fn plate(&self) -> ([f32; 4], f32) {
+        (self.plate.get(), self.height * 0.36)
     }
 
     pub fn build(gfx: &Gfx, input: &SceneInput<'_>) -> Result<Self> {
@@ -854,6 +879,7 @@ impl Scene {
             indicator_size,
             indicator_y: layout.height - indicator_size - (2.0 * scale).round(),
             frames: [shadow_host.cast()?, glass.cast()?, rim.cast()?],
+            plate: Cell::new([0.0; 4]),
             outline,
             rim_geometry,
             content,
@@ -952,6 +978,12 @@ impl Scene {
             width: fit(state.right - state.left),
             height: self.height,
         });
+        self.plate.set([
+            plate.x + slide_x,
+            plate.y + slide_y,
+            plate.width,
+            plate.height,
+        ]);
         let size = v2(plate.width, plate.height);
         let offset = v3(plate.x, plate.y);
         for frame in &self.frames {

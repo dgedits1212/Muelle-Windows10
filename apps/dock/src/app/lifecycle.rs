@@ -212,6 +212,7 @@ pub fn run() -> Result<()> {
         let mut app = App {
             visual,
             input,
+            glass: crate::acrylic::Glass::create(),
             gfx,
             target,
             appbar: AppBar::register(visual, APPBAR_CALLBACK),

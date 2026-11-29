@@ -45,6 +45,21 @@ pub fn transparency_enabled() -> bool {
     !energy_saver_on() && personalize(w!("EnableTransparency")) != Some(0)
 }
 
+/// `true` where Windows 10 can blur behind a window with its own acrylic
+/// (build 17134, the April 2018 update, and later; Windows 11 has the host
+/// backdrop brush instead). See the dock's `acrylic` module.
+#[must_use]
+pub fn acrylic_supported() -> bool {
+    !is_windows_11() && build_number().is_some_and(|build| build >= 17134)
+}
+
+/// Windows 10 glass is on: acrylic exists, and, as for Windows 11's glass,
+/// transparency is on in Settings and energy saver is off.
+#[must_use]
+pub fn acrylic_enabled() -> bool {
+    acrylic_supported() && !energy_saver_on() && personalize(w!("EnableTransparency")) != Some(0)
+}
+
 /// `true` while energy saver (battery saver on Windows 10) is on.
 #[must_use]
 pub fn energy_saver_on() -> bool {
@@ -87,6 +102,12 @@ pub fn input_language() -> Option<String> {
 pub fn is_windows_11() -> bool {
     static WINDOWS_11: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *WINDOWS_11.get_or_init(|| windows_build().is_none_or(|build| build >= 22000))
+}
+
+/// `windows_build`, read once: it does not change while the dock runs.
+fn build_number() -> Option<u32> {
+    static BUILD: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    *BUILD.get_or_init(windows_build)
 }
 
 /// The Windows build number, e.g. 26100. Windows reports "10.0" for both

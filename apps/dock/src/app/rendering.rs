@@ -144,6 +144,7 @@ impl App {
             top_inset: self.menu_bar_inset(monitor.screen, edge),
             scale: monitor.scale,
             look: crate::appearance::current(),
+            acrylic: self.glass.is_some() && crate::acrylic::wanted(),
             bin_full: self.bin_full,
             auto_hide: self.config.auto_hide,
             smart_hide: self.config.smart_hide,
@@ -177,7 +178,13 @@ impl App {
             ..Metrics::DEFAULT
         }
         .scaled(scale);
-        let theme = Theme::new(key.look);
+        // Menus and panels opened from the dock keep `key.look`: on Windows 10
+        // they are solid, only the dock itself is glass.
+        let theme = if key.acrylic {
+            Theme::over_acrylic(key.look)
+        } else {
+            Theme::new(key.look)
+        };
         let px = |logical: f32| (logical * scale).round();
         let screen = monitor.screen;
         let screen_width = (screen.right - screen.left) as f32;
@@ -472,6 +479,16 @@ impl App {
         };
         let visible = !self.fullscreen;
         place(self.visual, &stage.window_zone, visible)?;
+        // Right under the visual window: placed after it, and before the
+        // input window goes on top of both.
+        if let Some(glass) = &self.glass {
+            glass.style(stage.key.look.light, stage.key.look.material);
+            glass.place(
+                self.visual,
+                &stage.window_zone,
+                visible && stage.key.acrylic,
+            );
+        }
         // Preserve the expanded input area if the cursor is already over the
         // dock (for example, after launching an app with a dock click).
         let input_zone = if self.hovering || self.drag.is_some() {
@@ -588,6 +605,13 @@ impl App {
             slide,
             snap: at_rest,
         })?;
+
+        if stage.key.acrylic
+            && let Some(glass) = &self.glass
+        {
+            let (plate, radius) = stage.scene.plate();
+            glass.shape(plate, radius);
+        }
 
         let visible = !self.fullscreen;
         for (entry, rect) in self.entries.iter().zip(&state.rects) {
