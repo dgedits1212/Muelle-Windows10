@@ -36,6 +36,9 @@ use muelle_shell::icons::IconImage;
 pub struct Theme {
     pub light: bool,
     /// Blur what is behind the dock; without it the tint is drawn opaque.
+    /// Only the material tests read it back: drawing goes by `backdrop` and
+    /// the tints.
+    #[allow(dead_code)]
     glass: bool,
     /// The blur is a host backdrop brush in the dock's own tree. Windows 10
     /// has none: its blur is a window under this one (see `acrylic`).

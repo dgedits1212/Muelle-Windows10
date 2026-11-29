@@ -245,7 +245,10 @@ fn set_accent(hwnd: HWND, state: u32, gradient_color: u32) -> bool {
         let Some(function) = GetProcAddress(user32, s!("SetWindowCompositionAttribute")) else {
             return false;
         };
-        let set = std::mem::transmute::<_, SetWindowCompositionAttribute>(function);
+        let set = std::mem::transmute::<
+            unsafe extern "system" fn() -> isize,
+            SetWindowCompositionAttribute,
+        >(function);
         let mut policy = AccentPolicy {
             state,
             flags: 2,

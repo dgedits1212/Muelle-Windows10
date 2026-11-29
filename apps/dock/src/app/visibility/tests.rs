@@ -65,6 +65,7 @@ impl Fixture {
         let app = App {
             visual,
             input,
+            glass: None,
             gfx,
             target,
             appbar: None,
