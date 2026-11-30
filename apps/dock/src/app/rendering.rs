@@ -483,11 +483,7 @@ impl App {
         // input window goes on top of both.
         if let Some(glass) = &self.glass {
             glass.style(stage.key.look.light, stage.key.look.material);
-            glass.place(
-                self.visual,
-                &stage.window_zone,
-                visible && stage.key.acrylic,
-            );
+            glass.place(&stage.window_zone, visible && stage.key.acrylic);
         }
         // Preserve the expanded input area if the cursor is already over the
         // dock (for example, after launching an app with a dock click).
@@ -610,7 +606,7 @@ impl App {
             && let Some(glass) = &self.glass
         {
             let (plate, radius) = stage.scene.plate();
-            glass.shape(plate, radius);
+            glass.shape(self.visual, plate, radius);
         }
 
         let visible = !self.fullscreen;

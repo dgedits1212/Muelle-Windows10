@@ -17,10 +17,11 @@
 //! Everything fails soft: without the call, or with transparency off, the dock
 //! is drawn solid, as it was before.
 //!
-//! The material has two modes. **Blur** (the default) is the DWM's classic
-//! blur-behind, which follows the window region, so the blur takes the plate's
-//! shape. **Acrylic** is prettier but Windows 10 ignores the window region
-//! with it, so the blur fills the whole rectangle of the window.
+//! The material has two modes. **Acrylic** (the default) is the DWM's acrylic;
+//! **blur** is its older, plainer blur-behind. Neither is guaranteed to follow
+//! the window region on Windows 10, so the glass window is made the plate's
+//! own size and moved with it; the region only rounds its corners where it is
+//! honoured.
 //!
 //! The mode is read once, from the `MUELLE_W10_GLASS` environment variable or,
 //! failing that, from `%LOCALAPPDATA%\Muelle\glass.txt`: `blur`, `acrylic`
@@ -34,8 +35,8 @@ use windows::{
         Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn},
         System::LibraryLoader::{GetModuleHandleW, GetProcAddress},
         UI::WindowsAndMessaging::{
-            CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW, SWP_HIDEWINDOW,
-            SWP_NOACTIVATE, SWP_SHOWWINDOW, SetWindowPos, WM_NCHITTEST, WNDCLASSW,
+            CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW, SW_HIDE,
+            SWP_NOACTIVATE, SWP_SHOWWINDOW, SetWindowPos, ShowWindow, WM_NCHITTEST, WNDCLASSW,
             WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
         },
     },
@@ -88,8 +89,8 @@ fn choice() -> Choice {
             .unwrap_or_default();
         match text.trim().to_ascii_lowercase().as_str() {
             "off" | "0" | "false" | "no" => Choice::Off,
-            "acrylic" | "acrilico" | "acrílico" => Choice::Acrylic,
-            _ => Choice::Blur,
+            "blur" | "desenfoque" => Choice::Blur,
+            _ => Choice::Acrylic,
         }
     })
 }
@@ -116,13 +117,24 @@ pub fn report(window: bool) {
     ));
 }
 
+/// A placement asked of the glass: the window to sit under, the plate
+/// `[x, y, width, height]` and its corner radius.
+type Placement = (HWND, [f32; 4], f32);
+
 /// The window that blurs what is behind the dock.
 pub struct Glass {
     hwnd: HWND,
     /// The last accent applied, so a steady look costs nothing.
     accent: Cell<Option<(u32, u32)>>,
-    /// The last region applied, in window coordinates.
-    region: Cell<Option<[i32; 5]>>,
+    /// The dock window's rectangle on screen, `[left, top, right, bottom]`:
+    /// the glass never leaves it.
+    zone: Cell<[i32; 4]>,
+    /// Whether the dock shows (it hides for full-screen apps).
+    visible: Cell<bool>,
+    /// The last placement asked for, to replay when the dock shows again.
+    last: Cell<Option<Placement>>,
+    /// The last placement applied, so a steady dock costs nothing.
+    applied: Cell<Option<[i32; 9]>>,
 }
 
 impl Glass {
@@ -174,7 +186,10 @@ impl Glass {
             Some(Self {
                 hwnd,
                 accent: Cell::new(None),
-                region: Cell::new(None),
+                zone: Cell::new([0; 4]),
+                visible: Cell::new(false),
+                last: Cell::new(None),
+                applied: Cell::new(None),
             })
         }
     }
@@ -214,56 +229,95 @@ impl Glass {
         }
     }
 
-    /// Puts the window over the visual window's area and just under it.
-    /// `above` is the visual window, already placed.
-    pub fn place(&self, above: HWND, zone: &RECT, visible: bool) {
-        let show = if visible {
-            SWP_SHOWWINDOW
-        } else {
-            SWP_HIDEWINDOW
-        };
-        // SAFETY: Both windows are ours and alive; this only moves them.
+    /// Tells the glass where the dock window is and whether the dock shows.
+    /// It follows the plate from `shape`, so a hidden dock only hides it.
+    pub fn place(&self, zone: &RECT, visible: bool) {
+        self.zone
+            .set([zone.left, zone.top, zone.right, zone.bottom]);
+        self.visible.set(visible);
+        self.applied.set(None);
+        if !visible {
+            self.hide();
+        } else if let Some((above, plate, radius)) = self.last.get() {
+            self.shape(above, plate, radius);
+        }
+    }
+
+    /// Puts the glass exactly under the dock's plate, just under `above` (the
+    /// visual window). `plate` is `[x, y, width, height]` in the dock window's
+    /// coordinates, `radius` its corner radius. The glass is the plate's size,
+    /// kept inside the dock window; the window region rounds its corners. It
+    /// is drawn one pixel inside, so a frame of difference between the blur
+    /// and the compositor hides under the rim.
+    pub fn shape(&self, above: HWND, plate: [f32; 4], radius: f32) {
+        self.last.set(Some((above, plate, radius)));
+        if !self.visible.get() {
+            return;
+        }
+        let [zone_left, zone_top, zone_right, zone_bottom] = self.zone.get();
+        let [x, y, width, height] = plate;
+        let plate_left = zone_left + x.round() as i32 + 1;
+        let plate_top = zone_top + y.round() as i32 + 1;
+        let plate_right = zone_left + (x + width).round() as i32 - 1;
+        let plate_bottom = zone_top + (y + height).round() as i32 - 1;
+        let left = plate_left.max(zone_left);
+        let top = plate_top.max(zone_top);
+        let right = plate_right.min(zone_right);
+        let bottom = plate_bottom.min(zone_bottom);
+        if right <= left || bottom <= top || plate_right <= plate_left || plate_bottom <= plate_top
+        {
+            self.hide();
+            self.applied.set(None);
+            return;
+        }
+        let corner = (2.0 * radius).round() as i32;
+        let key = [
+            left,
+            top,
+            right,
+            bottom,
+            plate_left,
+            plate_top,
+            plate_right,
+            plate_bottom,
+            corner,
+        ];
+        if self.applied.get() == Some(key) {
+            return;
+        }
+        self.applied.set(Some(key));
+        // SAFETY: Our own window, moved under the visual window, and a new
+        // region the window owns from now on.
         unsafe {
+            let region = CreateRoundRectRgn(
+                plate_left - left,
+                plate_top - top,
+                plate_right - left + 1,
+                plate_bottom - top + 1,
+                corner,
+                corner,
+            );
+            let _ = SetWindowRgn(self.hwnd, Some(region), true);
             if let Err(error) = SetWindowPos(
                 self.hwnd,
                 Some(above),
-                zone.left,
-                zone.top,
-                zone.right - zone.left,
-                zone.bottom - zone.top,
-                SWP_NOACTIVATE | show,
+                left,
+                top,
+                right - left,
+                bottom - top,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
             ) {
                 muelle_shell::log::line(&format!(
                     "vidrio de Windows 10: colocar la ventana: {error}"
                 ));
             }
         }
-        self.region.set(None);
     }
 
-    /// Cuts the glass to the dock's plate. `plate` is `[x, y, width, height]`
-    /// in window coordinates, and `radius` its corner radius. It is drawn one
-    /// pixel inside, so a frame of difference between the blur and the
-    /// compositor hides under the rim.
-    pub fn shape(&self, plate: [f32; 4], radius: f32) {
-        let [x, y, width, height] = plate;
-        let left = x.round() as i32 + 1;
-        let top = y.round() as i32 + 1;
-        let right = (x + width).round() as i32 - 1;
-        let bottom = (y + height).round() as i32 - 1;
-        if right <= left || bottom <= top {
-            return;
-        }
-        let corner = (2.0 * radius).round() as i32;
-        let key = [left, top, right, bottom, corner];
-        if self.region.get() == Some(key) {
-            return;
-        }
-        self.region.set(Some(key));
-        // SAFETY: A new region the window owns from now on.
+    fn hide(&self) {
+        // SAFETY: Our own window.
         unsafe {
-            let region = CreateRoundRectRgn(left, top, right + 1, bottom + 1, corner, corner);
-            let _ = SetWindowRgn(self.hwnd, Some(region), true);
+            let _ = ShowWindow(self.hwnd, SW_HIDE);
         }
     }
 }
