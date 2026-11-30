@@ -17,11 +17,16 @@
 //! Everything fails soft: without the call, or with transparency off, the dock
 //! is drawn solid, as it was before.
 //!
-//! `MUELLE_W10_GLASS` is an escape hatch while this is tested on real machines:
-//! `off` (or `0`) disables it, `blur` uses the older, lighter blur-behind
-//! instead of acrylic.
+//! The material has two modes. **Blur** (the default) is the DWM's classic
+//! blur-behind, which follows the window region, so the blur takes the plate's
+//! shape. **Acrylic** is prettier but Windows 10 ignores the window region
+//! with it, so the blur fills the whole rectangle of the window.
+//!
+//! The mode is read once, from the `MUELLE_W10_GLASS` environment variable or,
+//! failing that, from `%LOCALAPPDATA%\Muelle\glass.txt`: `blur`, `acrylic`
+//! or `off`.
 
-use std::{cell::Cell, ffi::c_void};
+use std::{cell::Cell, ffi::c_void, path::Path, sync::OnceLock};
 
 use windows::{
     Win32::{
@@ -72,14 +77,21 @@ enum Choice {
 }
 
 fn choice() -> Choice {
-    match std::env::var("MUELLE_W10_GLASS")
-        .map(|value| value.trim().to_ascii_lowercase())
-        .as_deref()
-    {
-        Ok("off" | "0" | "false" | "no") => Choice::Off,
-        Ok("blur") => Choice::Blur,
-        _ => Choice::Acrylic,
-    }
+    static CHOICE: OnceLock<Choice> = OnceLock::new();
+    *CHOICE.get_or_init(|| {
+        let text = std::env::var("MUELLE_W10_GLASS")
+            .ok()
+            .or_else(|| {
+                let folder = std::env::var_os("LOCALAPPDATA")?;
+                std::fs::read_to_string(Path::new(&folder).join("Muelle").join("glass.txt")).ok()
+            })
+            .unwrap_or_default();
+        match text.trim().to_ascii_lowercase().as_str() {
+            "off" | "0" | "false" | "no" => Choice::Off,
+            "acrylic" | "acrilico" | "acrílico" => Choice::Acrylic,
+            _ => Choice::Blur,
+        }
+    })
 }
 
 /// Whether the dock should be glass right now: Windows 10 with the acrylic
